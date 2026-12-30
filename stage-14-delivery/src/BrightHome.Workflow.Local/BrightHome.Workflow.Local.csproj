@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    A small, local stand-in for AWS Step Functions, used by the scenarios and tests so the
+    real state machine definition (workflow/order-process.asl.json) can be exercised without
+    an AWS account. It understands only the parts of the Amazon States Language that this
+    definition uses. It is NOT Step Functions: deploy to a practice account to see the real
+    service's behavior.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BrightHome.Orders\BrightHome.Orders.csproj" />
+  </ItemGroup>
+
+</Project>

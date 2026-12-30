@@ -1,0 +1,69 @@
+# EXAMPLE ONLY: the delivery pipeline from Chapter 14, for a team that has its own AWS
+# accounts. It is NOT active in this repository (GitHub only runs workflows in
+# .github/workflows). The account numbers and role names are placeholders.
+#
+# To use it in your own repository: create the two IAM roles described in
+# pipeline/README.md, replace the placeholders, create GitHub environments named "test"
+# and "production" (give "production" a required reviewer), and copy this file to
+# .github/workflows/deliver.yml. There are no AWS access keys anywhere: each run gets
+# short-lived credentials through GitHub's OpenID Connect support.
+name: deliver
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  id-token: write   # lets the workflow request a short-lived identity token
+  contents: read
+
+defaults:
+  run:
+    working-directory: stage-14-delivery
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "10.0.x" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: dotnet run --project scenarios/BrightHome.Stage14.Scenarios
+      - run: dotnet test tests/BrightHome.OrderFunctions.Tests
+      - run: ./build.sh
+      - run: npx aws-cdk synth --quiet
+
+  deploy-test:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "10.0.x" }
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::111122223333:role/brighthome-deploy-test
+          aws-region: us-east-2
+      - run: ./build.sh
+      - run: npx aws-cdk deploy --require-approval never
+      # An end-to-end check against the test account would run here (Chapter 14).
+
+  deploy-production:
+    needs: deploy-test
+    runs-on: ubuntu-latest
+    environment: production   # configured in GitHub to require a reviewer's approval
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "10.0.x" }
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::444455556666:role/brighthome-deploy-production
+          aws-region: us-east-2
+      - run: ./build.sh
+      - run: npx aws-cdk deploy --require-approval never
+      # Verify with business evidence afterwards: orders moving, no stuck outbox items (Chapter 14).

@@ -1,0 +1,41 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it, and the book it accompanies, using these metadata."
+title: "Understanding Serverless Systems Integration: companion code"
+type: software
+version: 1.0.0
+date-released: 2026-12-30
+authors:
+  - family-names: Ariyibi
+    given-names: Elijah
+    orcid: "https://orcid.org/0009-0009-9040-5952"
+repository-code: "https://github.com/Timstack-ElijahAriyibi/understanding-serverless-systems-integration"
+url: "https://github.com/Timstack-ElijahAriyibi/understanding-serverless-systems-integration"
+license: MIT
+abstract: >-
+  An educational implementation, in C# and the AWS CDK, of the BrightHome
+  integration described in the book Understanding Serverless Systems
+  Integration: one folder per chapter that adds code, with scenarios and tests
+  that run without an AWS account. It is a teaching project, not production
+  software, and it has not been deployed to AWS by the author.
+keywords:
+  - enterprise integration
+  - serverless
+  - event-driven architecture
+  - AWS
+  - idempotency
+  - transactional outbox
+  - workflow orchestration
+references:
+  - type: book
+    title: "Understanding Serverless Systems Integration: Designing Resilient, Event-Driven Enterprise Systems in the Cloud"
+    authors:
+      - family-names: Ariyibi
+        given-names: Elijah
+        orcid: "https://orcid.org/0009-0009-9040-5952"
+    edition: "First Edition"
+    version: "1.0"
+    year: 2026
+    publisher:
+      name: Zenodo
+    doi: 10.5281/zenodo.25721210
+    license: CC-BY-NC-4.0

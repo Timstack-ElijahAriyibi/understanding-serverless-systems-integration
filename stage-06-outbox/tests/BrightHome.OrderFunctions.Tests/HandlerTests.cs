@@ -1,0 +1,182 @@
+using System.Text.Json;
+using Amazon.Lambda.APIGatewayEvents;
+using Amazon.Lambda.DynamoDBEvents;
+using Amazon.Lambda.SQSEvents;
+using Amazon.Lambda.TestUtilities;
+using BrightHome.OrderFunctions;
+using BrightHome.Orders;
+
+namespace BrightHome.OrderFunctions.Tests;
+
+/// <summary>
+/// Runs the real Lambda handlers with API Gateway, SQS and DynamoDB stream events,
+/// using in-memory stand-ins for DynamoDB, the queue and the warehouse.
+/// </summary>
+public class HandlerTests
+{
+    private const string Order = """
+    { "submissionKey": "S900", "customerId": "C2207",
+      "items": [ { "productCode": "LAMP01", "quantity": 1 } ],
+      "deliveryAddress": { "line1": "14 Orchard Row", "city": "Columbus", "state": "OH", "zipCode": "43215-1204", "country": "US" },
+      "paymentAuthorization": "PA311", "currency": "USD" }
+    """;
+
+    private static APIGatewayHttpApiV2ProxyRequest Post(string body) => new()
+    {
+        Body = body,
+        Headers = new Dictionary<string, string> { ["x-demo-customer-id"] = "C2207" },
+        RequestContext = new APIGatewayHttpApiV2ProxyRequest.ProxyRequestContext { DomainName = "abc123.execute-api.us-east-2.amazonaws.com" },
+    };
+
+    private static (Functions, MemoryStore, ListPublisher) New()
+    {
+        var store = new MemoryStore();
+        var publisher = new ListPublisher();
+        return (new Functions(store, publisher, new OneLampWarehouse()), store, publisher);
+    }
+
+    /// <summary>Builds the stream record DynamoDB would emit when OUTBOX#E100 is inserted.</summary>
+    private static DynamoDBEvent StreamInsert(OutboxRecord e, string sequence) => new()
+    {
+        Records =
+        [
+            new DynamoDBEvent.DynamodbStreamRecord
+            {
+                EventName = "INSERT",
+                Dynamodb = new DynamoDBEvent.StreamRecord
+                {
+                    SequenceNumber = sequence,
+                    NewImage = new Dictionary<string, DynamoDBEvent.AttributeValue>
+                    {
+                        ["pk"] = new() { S = "OUTBOX#" + e.EventId },
+                        ["eventId"] = new() { S = e.EventId },
+                        ["eventType"] = new() { S = e.EventType },
+                        ["orderId"] = new() { S = e.OrderId },
+                        ["orderRevision"] = new() { N = e.OrderRevision.ToString() },
+                        ["schemaVersion"] = new() { S = e.SchemaVersion },
+                        ["occurredAt"] = new() { S = e.OccurredAt.ToString("O") },
+                        ["publishStatus"] = new() { S = "Pending" },
+                    },
+                },
+            },
+        ],
+    };
+
+    [Fact]
+    public async Task ReceiveOrder_records_an_outbox_item_and_sends_nothing()
+    {
+        var (functions, store, publisher) = New();
+        var response = await functions.ReceiveOrder(Post(Order), new TestLambdaContext());
+        Assert.Equal(202, response.StatusCode);
+        Assert.Equal("Pending", store.Outbox["E100"].PublishStatus);
+        Assert.Empty(publisher.Sent);
+    }
+
+    [Fact]
+    public async Task DispatchOutbox_publishes_the_inserted_item_and_marks_it_sent()
+    {
+        var (functions, store, publisher) = New();
+        await functions.ReceiveOrder(Post(Order), new TestLambdaContext());
+
+        var response = await functions.DispatchOutbox(StreamInsert(store.Outbox["E100"], "seq-1"), new TestLambdaContext());
+
+        Assert.Empty(response.BatchItemFailures);
+        Assert.Contains("\"eventId\":\"E100\"", Assert.Single(publisher.Sent));
+        Assert.Equal("Sent", store.Outbox["E100"].PublishStatus);
+    }
+
+    [Fact]
+    public async Task DispatchOutbox_reports_the_sequence_number_when_publishing_fails()
+    {
+        var (functions, store, publisher) = New();
+        await functions.ReceiveOrder(Post(Order), new TestLambdaContext());
+        publisher.Fail = true;
+
+        var response = await functions.DispatchOutbox(StreamInsert(store.Outbox["E100"], "seq-7"), new TestLambdaContext());
+
+        Assert.Equal("seq-7", Assert.Single(response.BatchItemFailures).ItemIdentifier);
+        Assert.Equal("Pending", store.Outbox["E100"].PublishStatus);
+    }
+
+    [Fact]
+    public async Task SweepOutbox_ignores_fresh_items()
+    {
+        var (functions, store, publisher) = New();
+        await functions.ReceiveOrder(Post(Order), new TestLambdaContext()); // occurred just now
+        var summary = await functions.SweepOutbox(new MemoryStream(), new TestLambdaContext());
+        Assert.Contains("published=0", summary);
+        Assert.Empty(publisher.Sent);
+    }
+
+    [Fact]
+    public async Task ReserveStock_handles_the_published_event_and_reports_only_failures()
+    {
+        var (functions, store, publisher) = New();
+        await functions.ReceiveOrder(Post(Order), new TestLambdaContext());
+        await functions.DispatchOutbox(StreamInsert(store.Outbox["E100"], "seq-1"), new TestLambdaContext());
+
+        var batch = new SQSEvent
+        {
+            Records =
+            [
+                new() { MessageId = "m1", Body = publisher.Sent[0] },
+                new() { MessageId = "m2", Body = "not json" },
+                new() { MessageId = "m3", Body = publisher.Sent[0] }, // a duplicate copy
+            ],
+        };
+        var response = await functions.ReserveStock(batch, new TestLambdaContext());
+
+        Assert.Equal("m2", Assert.Single(response.BatchItemFailures).ItemIdentifier);
+        Assert.Equal("StockReserved", store.Orders["BH1042"].Status);
+    }
+
+    internal sealed class ListPublisher : IEventPublisher
+    {
+        public List<string> Sent { get; } = [];
+        public bool Fail { get; set; }
+        public Task PublishAsync(OrderEventMessage m, CancellationToken ct)
+        {
+            if (Fail) throw new TimeoutException("simulated");
+            Sent.Add(m.ToJson());
+            return Task.CompletedTask;
+        }
+    }
+
+    internal sealed class OneLampWarehouse : IWarehouse
+    {
+        public Task<ReservationResult> ReserveAsync(ReservationRequest r, CancellationToken ct) =>
+            Task.FromResult(new ReservationResult(ReservationOutcome.Reserved, "R501", DateTimeOffset.UtcNow.AddMinutes(30), false));
+    }
+
+    internal sealed class MemoryStore : Functions.IOrderAndOutboxStore
+    {
+        private readonly Dictionary<string, SubmissionRecord> _subs = [];
+        public Dictionary<string, OrderRecord> Orders { get; } = [];
+        public Dictionary<string, OutboxRecord> Outbox { get; } = [];
+        private long _orders, _events;
+        public Task<long> NextOrderNumberAsync(CancellationToken ct) => Task.FromResult(++_orders);
+        public Task<long> NextEventNumberAsync(CancellationToken ct) => Task.FromResult(++_events);
+        public Task<CreateResult> TryCreateAsync(SubmissionRecord s, OrderRecord o, OutboxRecord e, CancellationToken ct)
+        {
+            if (_subs.ContainsKey(s.SubmissionKey)) return Task.FromResult(CreateResult.SubmissionAlreadyExists);
+            _subs[s.SubmissionKey] = s; Orders[o.OrderId] = o; Outbox[e.EventId] = e;
+            return Task.FromResult(CreateResult.Created);
+        }
+        public Task<SubmissionRecord?> GetSubmissionAsync(string k, CancellationToken ct) => Task.FromResult(_subs.GetValueOrDefault(k));
+        public Task<OrderRecord?> GetOrderAsync(string id, CancellationToken ct) => Task.FromResult(Orders.GetValueOrDefault(id));
+        public Task<bool> TryUpdateStatusAsync(string id, int rev, string status, ReservationRecord? r, DateTimeOffset now, CancellationToken ct)
+        {
+            if (!Orders.TryGetValue(id, out var o) || o.Revision != rev) return Task.FromResult(false);
+            Orders[id] = o with { Status = status, Revision = rev + 1, Reservation = r };
+            return Task.FromResult(true);
+        }
+        public Task<IReadOnlyList<OutboxRecord>> GetPendingAsync(DateTimeOffset cutoff, int limit, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<OutboxRecord>>(Outbox.Values.Where(e => e.PublishStatus == "Pending" && e.OccurredAt <= cutoff).ToList());
+        public Task<bool> TryMarkSentAsync(string id, DateTimeOffset now, CancellationToken ct)
+        {
+            if (Outbox[id].PublishStatus != "Pending") return Task.FromResult(false);
+            Outbox[id] = Outbox[id] with { PublishStatus = "Sent" };
+            return Task.FromResult(true);
+        }
+    }
+}

@@ -1,0 +1,3 @@
+{
+  "app": "dotnet run --project infra/BrightHome.Stage13.Infra/BrightHome.Stage13.Infra.csproj"
+}

@@ -1,0 +1,16 @@
+<Solution>
+  <Folder Name="/infra/">
+    <Project Path="infra/BrightHome.Stage09.Infra/BrightHome.Stage09.Infra.csproj" />
+  </Folder>
+  <Folder Name="/scenarios/">
+    <Project Path="scenarios/BrightHome.Stage09.Scenarios/BrightHome.Stage09.Scenarios.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/BrightHome.OrderFunctions/BrightHome.OrderFunctions.csproj" />
+    <Project Path="src/BrightHome.Orders/BrightHome.Orders.csproj" />
+    <Project Path="src/BrightHome.Workflow.Local/BrightHome.Workflow.Local.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/BrightHome.OrderFunctions.Tests/BrightHome.OrderFunctions.Tests.csproj" />
+  </Folder>
+</Solution>

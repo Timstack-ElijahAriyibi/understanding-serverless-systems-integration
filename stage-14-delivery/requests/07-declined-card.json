@@ -1,0 +1,8 @@
+{
+  "submissionKey": "S903",
+  "customerId": "C2207",
+  "items": [ { "productCode": "LAMP01", "quantity": 1 } ],
+  "deliveryAddress": { "line1": "14 Orchard Row", "city": "Columbus", "state": "OH", "zipCode": "43215-1204", "country": "US" },
+  "paymentAuthorization": "PAX900",
+  "currency": "USD"
+}

@@ -1,0 +1,916 @@
+{
+  "Comment": "BrightHome OrderProcess (Chapter 9). Values such as ${WarehouseReserveArn} are filled in by the CDK stack. Errors the design expects put the order on hold for a person; an unexpected error, such as a missing permission, fails the execution, so it can be redriven from that state once the cause is fixed.",
+  "StartAt": "ReserveStock",
+  "States": {
+    "ReserveStock": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${WarehouseReserveArn}",
+        "Payload": {
+          "orderId.$": "$.orderId",
+          "attempt.$": "$.attempt"
+        }
+      },
+      "ResultPath": "$.reservation",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "WarehouseUnavailableException"
+          ],
+          "IntervalSeconds": 5,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "WarehouseUnavailableException",
+            "PaymentUnavailableException",
+            "OrderStateConflictException",
+            "PermanentWorkException"
+          ],
+          "ResultPath": "$.error",
+          "Next": "HoldForInvestigation"
+        }
+      ],
+      "Next": "IsReserved"
+    },
+    "IsReserved": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.reservation.Payload.outcome",
+          "StringEquals": "Reserved",
+          "Next": "RecordStockReserved"
+        }
+      ],
+      "Default": "RecordStockUnavailable"
+    },
+    "RecordStockUnavailable": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RecordOrderStateArn}",
+        "Payload": {
+          "orderId.$": "$.orderId",
+          "status": "StockUnavailable"
+        }
+      },
+      "ResultPath": null,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "WarehouseUnavailableException",
+            "PaymentUnavailableException",
+            "OrderStateConflictException",
+            "PermanentWorkException"
+          ],
+          "ResultPath": "$.error",
+          "Next": "HoldForInvestigation"
+        }
+      ],
+      "Next": "VoidAuthorization"
+    },
+    "VoidAuthorization": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${VoidAuthorizationArn}",
+        "Payload": {
+          "orderId.$": "$.orderId",
+          "attempt.$": "$.attempt"
+        }
+      },
+      "ResultPath": null,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "PaymentUnavailableException"
+          ],
+          "IntervalSeconds": 5,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "WarehouseUnavailableException",
+            "PaymentUnavailableException",
+            "OrderStateConflictException",
+            "PermanentWorkException"
+          ],
+          "ResultPath": "$.error",
+          "Next": "HoldForInvestigation"
+        }
+      ],
+      "Next": "Done"
+    },
+    "RecordStockReserved": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RecordOrderStateArn}",
+        "Payload": {
+          "orderId.$": "$.orderId",
+          "status": "StockReserved",
+          "reservationId.$": "$.reservation.Payload.reservationId",
+          "expiresAt.$": "$.reservation.Payload.expiresAt"
+        }
+      },
+      "ResultPath": null,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "WarehouseUnavailableException",
+            "PaymentUnavailableException",
+            "OrderStateConflictException",
+            "PermanentWorkException"
+          ],
+          "ResultPath": "$.error",
+          "Next": "HoldForInvestigation"
+        }
+      ],
+      "Next": "CapturePayment"
+    },
+    "CapturePayment": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${CapturePaymentArn}",
+        "Payload": {
+          "orderId.$": "$.orderId",
+          "attempt.$": "$.attempt"
+        }
+      },
+      "ResultPath": "$.payment",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "PaymentUnavailableException"
+          ],
+          "IntervalSeconds": 5,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "WarehouseUnavailableException",
+            "PaymentUnavailableException",
+            "OrderStateConflictException",
+            "PermanentWorkException"
+          ],
+          "ResultPath": "$.error",
+          "Next": "HoldForInvestigation"
+        }
+      ],
+      "Next": "PaymentOutcome"
+    },
+    "PaymentOutcome": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.payment.Payload.outcome",
+          "StringEquals": "Confirmed",
+          "Next": "RecordPaymentConfirmed"
+        },
+        {
+          "Variable": "$.payment.Payload.outcome",
+          "StringEquals": "Declined",
+          "Next": "RecordPaymentDeclined"
+        },
+        {
+          "Variable": "$.payment.Payload.outcome",
+          "StringEquals": "Unknown",
+          "Next": "RecordPaymentOutcomeUnknown"
+        }
+      ],
+      "Default": "HoldForInvestigation"
+    },
+    "RecordPaymentOutcomeUnknown": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RecordOrderStateArn}",
+        "Payload": {
+          "orderId.$": "$.orderId",
+          "status": "PaymentOutcomeUnknown"
+        }
+      },
+      "ResultPath": null,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "WarehouseUnavailableException",
+            "PaymentUnavailableException",
+            "OrderStateConflictException",
+            "PermanentWorkException"
+          ],
+          "ResultPath": "$.error",
+          "Next": "HoldForInvestigation"
+        }
+      ],
+      "Next": "ResolvePayment"
+    },
+    "ResolvePayment": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ResolvePaymentArn}",
+        "Payload": {
+          "orderId.$": "$.orderId",
+          "attempt.$": "$.attempt"
+        }
+      },
+      "ResultPath": "$.payment",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "PaymentStillUnknownException"
+          ],
+          "IntervalSeconds": 300,
+          "BackoffRate": 1.0,
+          "MaxAttempts": 6
+        },
+        {
+          "ErrorEquals": [
+            "PaymentUnavailableException"
+          ],
+          "IntervalSeconds": 5,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "PaymentStillUnknownException"
+          ],
+          "ResultPath": "$.error",
+          "Next": "HoldForPaymentReview"
+        },
+        {
+          "ErrorEquals": [
+            "WarehouseUnavailableException",
+            "PaymentUnavailableException",
+            "OrderStateConflictException",
+            "PermanentWorkException"
+          ],
+          "ResultPath": "$.error",
+          "Next": "HoldForInvestigation"
+        }
+      ],
+      "Next": "PaymentOutcome"
+    },
+    "RecordPaymentConfirmed": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RecordOrderStateArn}",
+        "Payload": {
+          "orderId.$": "$.orderId",
+          "status": "PaymentConfirmed",
+          "captureId.$": "$.payment.Payload.captureId"
+        }
+      },
+      "ResultPath": null,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "WarehouseUnavailableException",
+            "PaymentUnavailableException",
+            "OrderStateConflictException",
+            "PermanentWorkException"
+          ],
+          "ResultPath": "$.error",
+          "Next": "HoldForInvestigation"
+        }
+      ],
+      "Next": "RequestShipment"
+    },
+    "RecordPaymentDeclined": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RecordOrderStateArn}",
+        "Payload": {
+          "orderId.$": "$.orderId",
+          "status": "PaymentDeclined"
+        }
+      },
+      "ResultPath": null,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "WarehouseUnavailableException",
+            "PaymentUnavailableException",
+            "OrderStateConflictException",
+            "PermanentWorkException"
+          ],
+          "ResultPath": "$.error",
+          "Next": "HoldForInvestigation"
+        }
+      ],
+      "Next": "ReleaseStock"
+    },
+    "ReleaseStock": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ReleaseStockArn}",
+        "Payload": {
+          "orderId.$": "$.orderId",
+          "attempt.$": "$.attempt"
+        }
+      },
+      "ResultPath": null,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "WarehouseUnavailableException"
+          ],
+          "IntervalSeconds": 5,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "WarehouseUnavailableException",
+            "PaymentUnavailableException",
+            "OrderStateConflictException",
+            "PermanentWorkException"
+          ],
+          "ResultPath": "$.error",
+          "Next": "HoldForInvestigation"
+        }
+      ],
+      "Next": "Done"
+    },
+    "RequestShipment": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RequestShipmentArn}",
+        "Payload": {
+          "orderId.$": "$.orderId",
+          "attempt.$": "$.attempt"
+        }
+      },
+      "ResultPath": "$.shipment",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "WarehouseUnavailableException"
+          ],
+          "IntervalSeconds": 5,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "WarehouseUnavailableException",
+            "PaymentUnavailableException",
+            "OrderStateConflictException",
+            "PermanentWorkException"
+          ],
+          "ResultPath": "$.error",
+          "Next": "HoldForInvestigation"
+        }
+      ],
+      "Next": "ShipmentAccepted"
+    },
+    "ShipmentAccepted": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.shipment.Payload.outcome",
+          "StringEquals": "Accepted",
+          "Next": "RecordShipmentRequested"
+        },
+        {
+          "Variable": "$.attempt",
+          "NumericEquals": 1,
+          "Next": "PrepareReReserve"
+        }
+      ],
+      "Default": "RefundPayment"
+    },
+    "PrepareReReserve": {
+      "Type": "Pass",
+      "Comment": "Policy (Chapter 9): reserve again once if stock is available, otherwise refund.",
+      "Parameters": {
+        "orderId.$": "$.orderId",
+        "eventId.$": "$.eventId",
+        "attempt": 2
+      },
+      "Next": "ReReserveStock"
+    },
+    "ReReserveStock": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${WarehouseReserveArn}",
+        "Payload": {
+          "orderId.$": "$.orderId",
+          "attempt.$": "$.attempt"
+        }
+      },
+      "ResultPath": "$.reservation",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "WarehouseUnavailableException"
+          ],
+          "IntervalSeconds": 5,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "WarehouseUnavailableException",
+            "PaymentUnavailableException",
+            "OrderStateConflictException",
+            "PermanentWorkException"
+          ],
+          "ResultPath": "$.error",
+          "Next": "HoldForInvestigation"
+        }
+      ],
+      "Next": "IsReReserved"
+    },
+    "IsReReserved": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.reservation.Payload.outcome",
+          "StringEquals": "Reserved",
+          "Next": "RecordStockReReserved"
+        }
+      ],
+      "Default": "RefundPayment"
+    },
+    "RecordStockReReserved": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RecordOrderStateArn}",
+        "Payload": {
+          "orderId.$": "$.orderId",
+          "status": "PaymentConfirmed",
+          "reservationId.$": "$.reservation.Payload.reservationId",
+          "expiresAt.$": "$.reservation.Payload.expiresAt"
+        }
+      },
+      "ResultPath": null,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "WarehouseUnavailableException",
+            "PaymentUnavailableException",
+            "OrderStateConflictException",
+            "PermanentWorkException"
+          ],
+          "ResultPath": "$.error",
+          "Next": "HoldForInvestigation"
+        }
+      ],
+      "Next": "RequestShipment"
+    },
+    "RecordShipmentRequested": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RecordOrderStateArn}",
+        "Payload": {
+          "orderId.$": "$.orderId",
+          "status": "ShipmentRequested"
+        }
+      },
+      "ResultPath": null,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "WarehouseUnavailableException",
+            "PaymentUnavailableException",
+            "OrderStateConflictException",
+            "PermanentWorkException"
+          ],
+          "ResultPath": "$.error",
+          "Next": "HoldForInvestigation"
+        }
+      ],
+      "Next": "WaitForDispatch"
+    },
+    "WaitForDispatch": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "Parameters": {
+        "FunctionName": "${RegisterDispatchWaitArn}",
+        "Payload": {
+          "orderId.$": "$.orderId",
+          "attempt.$": "$.attempt",
+          "taskToken.$": "$$.Task.Token"
+        }
+      },
+      "ResultPath": "$.dispatch",
+      "TimeoutSeconds": 172800,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.Timeout"
+          ],
+          "ResultPath": "$.error",
+          "Next": "HoldForInvestigation"
+        },
+        {
+          "ErrorEquals": [
+            "WarehouseUnavailableException",
+            "PaymentUnavailableException",
+            "OrderStateConflictException",
+            "PermanentWorkException"
+          ],
+          "ResultPath": "$.error",
+          "Next": "HoldForInvestigation"
+        }
+      ],
+      "Next": "RecordShipped"
+    },
+    "RecordShipped": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RecordOrderStateArn}",
+        "Payload": {
+          "orderId.$": "$.orderId",
+          "status": "Shipped",
+          "shipmentId.$": "$.dispatch.shipmentId",
+          "trackingNumber.$": "$.dispatch.trackingNumber"
+        }
+      },
+      "ResultPath": null,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "WarehouseUnavailableException",
+            "PaymentUnavailableException",
+            "OrderStateConflictException",
+            "PermanentWorkException"
+          ],
+          "ResultPath": "$.error",
+          "Next": "HoldForInvestigation"
+        }
+      ],
+      "Next": "Done"
+    },
+    "RefundPayment": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RefundPaymentArn}",
+        "Payload": {
+          "orderId.$": "$.orderId",
+          "attempt.$": "$.attempt"
+        }
+      },
+      "ResultPath": null,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "PaymentUnavailableException"
+          ],
+          "IntervalSeconds": 5,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "PaymentStillUnknownException",
+            "WarehouseUnavailableException",
+            "PaymentUnavailableException",
+            "OrderStateConflictException",
+            "PermanentWorkException"
+          ],
+          "ResultPath": "$.error",
+          "Next": "HoldForPaymentReview"
+        }
+      ],
+      "Next": "RecordCancelled"
+    },
+    "RecordCancelled": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RecordOrderStateArn}",
+        "Payload": {
+          "orderId.$": "$.orderId",
+          "status": "Cancelled"
+        }
+      },
+      "ResultPath": null,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "WarehouseUnavailableException",
+            "PaymentUnavailableException",
+            "OrderStateConflictException",
+            "PermanentWorkException"
+          ],
+          "ResultPath": "$.error",
+          "Next": "HoldForInvestigation"
+        }
+      ],
+      "Next": "Done"
+    },
+    "HoldForInvestigation": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RecordOrderStateArn}",
+        "Payload": {
+          "orderId.$": "$.orderId",
+          "status": "OnHold",
+          "holdReason": "investigation"
+        }
+      },
+      "ResultPath": null,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Next": "Held"
+    },
+    "HoldForPaymentReview": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RecordOrderStateArn}",
+        "Payload": {
+          "orderId.$": "$.orderId",
+          "status": "OnHold",
+          "holdReason": "payment-review"
+        }
+      },
+      "ResultPath": null,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 4,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Next": "Held"
+    },
+    "Held": {
+      "Type": "Succeed",
+      "Comment": "A person now owns the order (Chapter 9, 'Who owns an order that is stuck')."
+    },
+    "Done": {
+      "Type": "Succeed"
+    }
+  }
+}

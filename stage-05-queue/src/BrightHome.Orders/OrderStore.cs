@@ -1,0 +1,61 @@
+namespace BrightHome.Orders;
+
+/// <summary>The order as it is saved: the ORDER#BH1042 item in Chapter 4.</summary>
+public sealed record OrderRecord(
+    string OrderId,
+    string CustomerId,
+    string SubmissionKey,
+    IReadOnlyList<PricedLine> Items,
+    decimal SalesTax,
+    decimal DeliveryCharge,
+    decimal Total,
+    string Currency,
+    DeliveryAddress DeliveryAddress,
+    string PaymentAuthorization,
+    string Status,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt,
+    int Revision,
+    ReservationRecord? Reservation = null);
+
+/// <summary>The warehouse's evidence that stock is set aside: R501, expiring at 10:33 (Chapter 5).</summary>
+public sealed record ReservationRecord(string ReservationId, DateTimeOffset ExpiresAt);
+
+/// <summary>The SUBMISSION#S900 item: which order a submission key produced, and its fingerprint.</summary>
+public sealed record SubmissionRecord(string SubmissionKey, string OrderId, string RequestFingerprint, DateTimeOffset CreatedAt);
+
+public enum CreateResult
+{
+    /// <summary>Both items were written together.</summary>
+    Created,
+    /// <summary>Nothing was written, because this submission key had already been used.</summary>
+    SubmissionAlreadyExists,
+}
+
+/// <summary>
+/// What BrightHome needs from its order database. The DynamoDB version is in
+/// BrightHome.OrderFunctions; the scenario runner uses a simple in-memory version.
+/// </summary>
+public interface IOrderStore
+{
+    /// <summary>Adds 1 to the order counter and returns the new value, atomically.</summary>
+    Task<long> NextOrderNumberAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Writes the submission item and the order item together, in one transaction,
+    /// and only if neither already exists. Must never write just one of them.
+    /// Throws if the store cannot give a clear answer.
+    /// </summary>
+    Task<CreateResult> TryCreateAsync(SubmissionRecord submission, OrderRecord order, CancellationToken ct);
+
+    Task<SubmissionRecord?> GetSubmissionAsync(string submissionKey, CancellationToken ct);
+
+    Task<OrderRecord?> GetOrderAsync(string orderId, CancellationToken ct);
+
+    /// <summary>
+    /// Moves an order to a new status, only if its revision is still <paramref name="expectedRevision"/>.
+    /// Increases the revision by one. Returns false, changing nothing, if the order has moved on.
+    /// </summary>
+    Task<bool> TryUpdateStatusAsync(string orderId, int expectedRevision, string newStatus,
+        ReservationRecord? reservation, DateTimeOffset now, CancellationToken ct);
+}

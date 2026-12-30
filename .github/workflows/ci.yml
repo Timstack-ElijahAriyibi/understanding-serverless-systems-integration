@@ -1,0 +1,47 @@
+# Runs every stage's checks on each push and pull request: scenarios, tests (including the
+# AWS SDK tests against moto, a local imitation of AWS), publishing the Lambda code, and
+# "cdk synth". Nothing is deployed, and no AWS credentials are used.
+name: ci
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        stage:
+          - stage-03-front-door
+          - stage-04-remember-the-order
+          - stage-05-queue
+          - stage-06-outbox
+          - stage-07-events
+          - stage-09-workflow
+          - stage-13-recovery
+          - stage-14-delivery
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "10.0.x" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      # Tool versions are pinned so a build can be reproduced; update them deliberately.
+      - run: npm install -g aws-cdk@2.1152.0
+      - run: pip install "moto[server]==5.2.7"
+      - name: Start moto
+        run: |
+          moto_server -p 5001 > moto.log 2>&1 &
+          for i in $(seq 1 30); do curl -s http://127.0.0.1:5001 >/dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:5001 >/dev/null || { echo "moto did not start"; cat moto.log; exit 1; }
+      - name: Check ${{ matrix.stage }}
+        env:
+          BRIGHTHOME_AWS_ENDPOINT: http://127.0.0.1:5001
+          AWS_REGION: us-east-2
+        run: scripts/check-stage.sh ${{ matrix.stage }}
